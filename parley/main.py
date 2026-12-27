@@ -376,6 +376,11 @@ def selftest(out: str, image: str | None = None) -> None:
 
 
 def main():
+    if "--send-test-report" in sys.argv:  # used once to verify a build's report key end to end
+        result = report.send("Test report (automatic check, please close)",
+                             report.compose("Automatic test of Report a problem.")[1])
+        Path(sys.argv[sys.argv.index("--send-test-report") + 1]).write_text(json.dumps(result), "utf-8")
+        return
     if "--selftest" in sys.argv:
         i = sys.argv.index("--selftest")
         selftest(sys.argv[i + 1], sys.argv[i + 2] if len(sys.argv) > i + 2 else None)
