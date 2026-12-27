@@ -1,0 +1,11 @@
+{
+  "approved": [
+    {
+      "version": "7.4.3",
+      "url": "https://files.pythonhosted.org/packages/74/a5/e4e7f98fd81c969caaaddd5630fd527536f70801ab7d7d03dacd833f14df/edge_tts-7.4.3-py3-none-any.whl",
+      "sha256": "b31a32a3b88234c4dd0330309d268300c48e8fe84333a4b4aa976e7402783e3f",
+      "approved": "2026-12-27",
+      "days_on_pypi": 1
+    }
+  ]
+}
