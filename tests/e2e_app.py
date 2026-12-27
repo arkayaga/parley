@@ -48,7 +48,7 @@ def drive(window):
     # voice profiles: defaults on first run, then edits must persist
     result["profilesAtStart"] = js("S.profiles.length")
     result["baristaVoice"] = js("S.cast.Barista.voice")
-    js("S.cast.Customer.voice = 'en-GB-RyanNeural'; saveAsProfile(S.cast.Customer)")
+    js("S.cast.Customer.voice = 'en-GB-OliverNeural'; saveAsProfile(S.cast.Customer)")
     js("S.profiles.splice(S.profiles.findIndex(p => p.name === 'Pilot'), 1); persistProfiles(true)", 0.5)
     js("S.profiles.unshift({name: 'Coach', voice: 'en-US-GuyNeural', alt: null, rate: 10, pitch: 0, aliases: [], group: 'My profiles'}); persistProfiles(true)", 0.5)
     time.sleep(1)
@@ -71,5 +71,5 @@ print(json.dumps(result, indent=1))
 ok = (result.get("lines") == 5 and result.get("exportVisible") and result.get("playing")
       and result.get("afterEdit") == "Update audio"
       and result["profilesAtStart"] == len(profiles.DEFAULT_PROFILES) and result["baristaVoice"] == "en-NZ-MollyNeural"
-      and result["savedCustomer"] == "en-GB-RyanNeural" and result["pilotDeleted"] and result["coachSaved"] == 10)
+      and result["savedCustomer"] == "en-GB-OliverNeural" and result["pilotDeleted"] and result["coachSaved"] == 10)
 sys.exit(0 if ok else 1)

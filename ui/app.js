@@ -6,7 +6,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
 const HUES = [215, 340, 150, 28, 268, 190, 5, 95, 300, 50];
-const DEFAULT_VOICES = ["en-US-AvaNeural", "en-US-AndrewNeural", "en-GB-SoniaNeural", "en-GB-RyanNeural",
+const DEFAULT_VOICES = ["en-US-AvaNeural", "en-US-AndrewNeural", "en-GB-HollieNeural", "en-GB-OliverNeural",
   "en-US-EmmaNeural", "en-US-BrianNeural", "en-AU-NatashaNeural", "en-AU-WilliamMultilingualNeural"];
 const FEMALE = /^(woman|girl|mother|mom|mum|mrs|ms|miss|lady|she|female|grandma|aunt|sister|daughter|queen|waitress)\b/i;
 const MALE = /^(man|boy|father|dad|mr|sir|he|male|grandpa|uncle|brother|son|king|waiter)\b/i;
@@ -40,7 +40,7 @@ const mock = {
   set_settings: async () => true, set_dirty: async () => {}, cache_size: async () => 0,
   get_profiles: async () => [
     { name: "Narrator", voice: "en-US-AvaNeural", alt: null, rate: 0, pitch: 0, aliases: [], group: "General" },
-    { name: "Teacher", voice: "en-GB-SoniaNeural", alt: "en-US-AndrewNeural", rate: 0, pitch: 0, aliases: ["Tutor"], group: "Campus" },
+    { name: "Teacher", voice: "en-GB-HollieNeural", alt: "en-US-AndrewNeural", rate: 0, pitch: 0, aliases: ["Tutor"], group: "Campus" },
     { name: "Student", voice: "en-US-AndrewNeural", alt: "en-US-EmmaNeural", rate: 0, pitch: 0, aliases: [], group: "Campus" },
     { name: "Waiter", voice: "en-US-BrianNeural", alt: null, rate: 0, pitch: 0, aliases: ["Server"], group: "Food & shopping" }],
   save_profiles: async (p) => ({ ok: true, profiles: p }),
@@ -60,7 +60,8 @@ const langName = (() => {
 })();
 const voiceLabel = (v) => {
   const short = v.ShortName.split("-").slice(2).join("-").replace(/Neural$/, "").replace(/Multilingual/, " (multilingual)");
-  return `${short} · ${v.Gender === "Female" ? "female" : "male"}`;
+  const gender = v.Gender === "Female" ? " · female" : v.Gender === "Male" ? " · male" : "";
+  return short + gender;
 };
 function setRangeFill(r) { const p = ((r.value - r.min) / (r.max - r.min)) * 100; r.style.setProperty("--p", p + "%"); }
 
@@ -384,6 +385,18 @@ async function preview(c, btn) {
   btn.classList.remove("active");
   if (!r.ok) return handleSpeechError(r, () => preview(c, btn));
   audio.pause(); previewAudio.src = "data:audio/mpeg;base64," + r.audio; previewAudio.play();
+  applySubstitutions(r.substituted);
+}
+/* The service stopped offering a voice: Parley used the closest one. Keep it, and say so. */
+function applySubstitutions(map) {
+  const pairs = Object.entries(map || {});
+  if (!pairs.length) return;
+  for (const [from, to] of pairs) {
+    for (const c of Object.values(S.cast)) if (c.voice === from) c.voice = to;
+    for (const p of S.profiles) { if (p.voice === from) p.voice = to; if (p.alt === from) p.alt = to; }
+  }
+  persistProfiles(true); markDirty(); renderCast();
+  toast(pairs.map(([f, t]) => `The voice ${shortVoice(f)} is no longer offered, so Parley used ${shortVoice(t)} instead.`).join("\n"));
 }
 
 /* ---------- create & play ---------- */
@@ -428,6 +441,7 @@ async function create() {
   $("#timeTotal").textContent = fmt(r.seconds);
   refreshCreate(); renderLines();
   status(`Ready · ${fmt(r.seconds)} of audio. Press play to listen, then save it as MP3.`);
+  applySubstitutions(r.substituted);
   audio.play().catch(() => {});
 }
 const pick = (c) => ({ voice: c.voice, rate: c.rate, pitch: c.pitch });

@@ -15,11 +15,21 @@ FALLBACK_VOICES = [
     {"ShortName": "en-US-AriaNeural", "Gender": "Female", "Locale": "en-US"},
     {"ShortName": "en-US-GuyNeural", "Gender": "Male", "Locale": "en-US"},
     {"ShortName": "en-US-JennyNeural", "Gender": "Female", "Locale": "en-US"},
-    {"ShortName": "en-GB-SoniaNeural", "Gender": "Female", "Locale": "en-GB"},
-    {"ShortName": "en-GB-RyanNeural", "Gender": "Male", "Locale": "en-GB"},
+    {"ShortName": "en-GB-HollieNeural", "Gender": "Female", "Locale": "en-GB"},
+    {"ShortName": "en-GB-OliverNeural", "Gender": "Male", "Locale": "en-GB"},
     {"ShortName": "en-AU-NatashaNeural", "Gender": "Female", "Locale": "en-AU"},
     {"ShortName": "en-AU-WilliamMultilingualNeural", "Gender": "Male", "Locale": "en-AU"},
 ]
+
+# Voices the service stopped offering, with the closest voice it still lists.
+RETIRED = {
+    "en-GB-SoniaNeural": "en-GB-HollieNeural",
+    "en-GB-LibbyNeural": "en-GB-HollieNeural",
+    "en-GB-RyanNeural": "en-GB-OliverNeural",
+    "en-GB-ThomasNeural": "en-GB-OliverNeural",
+    "en-GB-MaisieNeural": "en-US-AnaNeural",
+}
+_known: list[dict] = []  # last voice list received from the service
 
 
 class Cancelled(Exception):
@@ -32,6 +42,36 @@ class ServiceError(RuntimeError):
     def __init__(self, message: str, blocked: bool = False):
         super().__init__(message)
         self.blocked = blocked
+
+
+class VoiceUnavailable(ServiceError):
+    """The service accepted the connection but sent no audio for this voice: it no longer offers it."""
+
+    def __init__(self, voice: str):
+        super().__init__(f"The voice {voice} is no longer offered by the speech service. Choose another voice.")
+        self.voice = voice
+
+
+def _unlisted(voice: str) -> bool:
+    return voice in RETIRED or (bool(_known) and all(v["ShortName"] != voice for v in _known))
+
+
+def replacement_for(voice: str) -> str:
+    """The closest voice that is still offered: same accent and gender if possible."""
+    if voice in RETIRED:
+        return RETIRED[voice]
+    known = _known or FALLBACK_VOICES
+    locale = voice[:5]
+    gender = next((v["Gender"] for v in FALLBACK_VOICES if v["ShortName"] == voice), None)
+    for match in (
+        lambda v: v["Locale"] == locale and (gender is None or v["Gender"] == gender),
+        lambda v: v["Locale"] == locale,
+        lambda v: v["Locale"] == "en-US" and (gender is None or v["Gender"] == gender),
+    ):
+        found = next((v["ShortName"] for v in known if v["ShortName"] != voice and match(v)), None)
+        if found:
+            return found
+    return "en-US-AvaNeural"
 
 
 @dataclass
@@ -75,7 +115,9 @@ async def list_voices() -> list[dict]:
 
     voices = await asyncio.wait_for(edge_tts.list_voices(), 25)
     keep = ("ShortName", "Gender", "Locale", "FriendlyName")
-    return sorted(({k: v.get(k, "") for k in keep} for v in voices), key=lambda v: (v["Locale"], v["ShortName"]))
+    result = sorted(({k: v.get(k, "") for k in keep} for v in voices), key=lambda v: (v["Locale"], v["ShortName"]))
+    _known[:] = result
+    return result
 
 
 async def _stream(text: str, voice: Voice) -> tuple[bytes, list]:
@@ -107,6 +149,12 @@ async def synthesize(text: str, voice: Voice, cancel: threading.Event, retry_not
             raise
         except Exception as exc:
             last = exc
+            # Older edge-tts says NoAudioReceived for a voice the service dropped; newer
+            # releases close the connection instead, which can also be a passing hiccup,
+            # so that one only counts when the voice is missing from the service's list.
+            kind = type(exc).__name__
+            if kind == "NoAudioReceived" or (kind == "ConnectionClosedBeforeAudio" and _unlisted(voice.voice)):
+                raise VoiceUnavailable(voice.voice) from exc
             if _is_blocked(exc):
                 break  # retrying a refused handshake will not help
             if attempt < 2:
@@ -126,8 +174,11 @@ def render(lines: list[Line], voices: dict[str, Voice], gap_ms: int, cancel: thr
     """Synthesize every line and assemble one MP3.
 
     Returns {"mp3": bytes, "seconds": float, "segments": [{"line", "start", "end"}],
-    "cues": [{"start", "end", "text"}]} with times in seconds.
+    "cues": [{"start", "end", "text"}], "substituted": {old voice: new voice}} with times in seconds.
+    A voice the service no longer offers is replaced by the closest one it still has.
     """
+    voices = dict(voices)
+    substituted: dict[str, str] = {}
     cache = cache or ClipCache()
     jobs = []  # (line index, piece) where piece is text or pause ms
     for index, line in enumerate(lines):
@@ -166,10 +217,18 @@ def render(lines: list[Line], voices: dict[str, Voice], gap_ms: int, cancel: thr
                     data, clip_cues = hit
                 else:
                     progress(done / total_text, f"Reading line {index + 1} of {len(lines)}")
-                    data, clip_cues = await synthesize(
-                        piece, voice, cancel,
-                        lambda n: progress(done / total_text, f"Connection hiccup, retrying ({n}/2)…"),
-                    )
+                    note = lambda n: progress(done / total_text, f"Connection hiccup, retrying ({n}/2)…")
+                    try:
+                        data, clip_cues = await synthesize(piece, voice, cancel, note)
+                    except VoiceUnavailable:
+                        old = voice.voice
+                        voice = Voice(replacement_for(old), voice.rate, voice.pitch)
+                        for name, v in voices.items():
+                            if v.voice == old:
+                                voices[name] = voice
+                        substituted[old] = voice.voice
+                        key = cache.key(piece, voice.voice, voice.rate, voice.pitch)
+                        data, clip_cues = await synthesize(piece, voice, cancel, note)
                     cache.put(key, data, clip_cues)
                 clip_start, clip_end = builder.add_clip(data)
                 sentence_cues = [c for c in clip_cues if c] or [[0, clip_end - clip_start, piece]]
@@ -184,7 +243,7 @@ def render(lines: list[Line], voices: dict[str, Voice], gap_ms: int, cancel: thr
     asyncio.run(run())
     _check(cancel)
     return {"mp3": builder.build(), "seconds": builder.seconds,
-            "segments": [segments[i] for i in sorted(segments)], "cues": cues}
+            "segments": [segments[i] for i in sorted(segments)], "cues": cues, "substituted": substituted}
 
 
 def to_srt(cues: list[dict]) -> str:

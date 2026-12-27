@@ -103,7 +103,7 @@ class Api:
             return _error(exc)
         self.last = result
         return {"ok": True, "audio": base64.b64encode(result["mp3"]).decode("ascii"),
-                "seconds": result["seconds"], "segments": result["segments"]}
+                "seconds": result["seconds"], "segments": result["segments"], "substituted": result["substituted"]}
 
     def cancel_job(self):
         self.cancel.set()
@@ -117,7 +117,7 @@ class Api:
             return {"ok": False, "error": str(exc), "blocked": exc.blocked}
         except Exception as exc:
             return _error(exc)
-        return {"ok": True, "audio": base64.b64encode(result["mp3"]).decode("ascii")}
+        return {"ok": True, "audio": base64.b64encode(result["mp3"]).decode("ascii"), "substituted": result["substituted"]}
 
     def save_audio(self, suggested="Parley audio"):
         if not self.last:
@@ -338,7 +338,7 @@ def selftest(out: str, image: str | None = None) -> None:
     report: dict = {"version": VERSION, "engine": engine_update.current_version(), "frozen": getattr(sys, "frozen", False)}
     try:
         result = tts.render([tts.Line("A", "Hello there."), tts.Line("B", "Hi! [pause 300ms] How are you?")],
-                            {"A": tts.Voice("en-US-AvaNeural"), "B": tts.Voice("en-GB-RyanNeural")}, 300,
+                            {"A": tts.Voice("en-US-AvaNeural"), "B": tts.Voice("en-GB-OliverNeural")}, 300,
                             threading.Event(), cache=ClipCache(Path(os.environ.get("TEMP", "/tmp")) / "parley-selftest"))
         report["speech_seconds"] = round(result["seconds"], 2)
     except Exception as exc:

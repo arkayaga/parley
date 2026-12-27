@@ -42,3 +42,9 @@ def test_export_import_merges(tmp_path):
     path.write_text(json.dumps({"format": "other"}))
     with pytest.raises(ValueError):
         profiles.import_file(path, [])
+
+
+def test_saved_profiles_move_off_retired_voices():
+    profiles.save([{"name": "Teacher", "voice": "en-GB-SoniaNeural", "alt": "en-GB-ThomasNeural"}])
+    p = profiles.load()[0]
+    assert (p["voice"], p["alt"]) == ("en-GB-HollieNeural", "en-GB-OliverNeural")
