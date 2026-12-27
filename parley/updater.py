@@ -14,6 +14,8 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from .engine_update import _get, _version_key
@@ -29,19 +31,46 @@ else:
     ASSET = None
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _latest_tag() -> str:
+    """Read the newest release's tag from the redirect of /releases/latest.
+
+    Unlike the GitHub API, this page has no 60-requests-per-hour limit per IP
+    address, which a school network shared by many computers can reach.
+    """
+    from .engine_update import _ssl_context
+
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=_ssl_context()))
+    request = urllib.request.Request(RELEASES_PAGE, method="HEAD", headers={"User-Agent": "Parley"})
+    try:
+        opener.open(request, timeout=10)
+    except urllib.error.HTTPError as exc:
+        location = exc.headers.get("Location", "")
+        if exc.code in (301, 302, 303, 307, 308) and "/releases/tag/" in location:
+            return location.rsplit("/releases/tag/", 1)[1]
+        raise
+    raise RuntimeError("Unexpected answer from the releases page.")
+
+
 def check() -> dict | None:
-    """Return {"version", "notes", "url", "sha_url", "page"} if a newer release exists, else None."""
-    release = json.loads(_get(API, timeout=10))
-    version = str(release.get("tag_name", "")).lstrip("v")
+    """Return {"version", "url", "sha_url", "page"} if a newer release exists, else None."""
+    try:
+        tag = _latest_tag()
+    except Exception:  # noqa: BLE001 - fall back to the API
+        tag = str(json.loads(_get(API, timeout=10)).get("tag_name", ""))
+    version = tag.lstrip("v")
     if not version or _version_key(version) <= _version_key(VERSION):
         return None
-    assets = {a["name"]: a["browser_download_url"] for a in release.get("assets", [])}
+    base = f"https://github.com/{GITHUB_REPO}/releases/download/{tag}"
     return {
         "version": version,
-        "notes": (release.get("body") or "").strip()[:2000],
-        "url": assets.get(ASSET) if ASSET else None,
-        "sha_url": assets.get(f"{ASSET}.sha256") if ASSET else None,
-        "page": release.get("html_url", RELEASES_PAGE),
+        "url": f"{base}/{ASSET}" if ASSET else None,
+        "sha_url": f"{base}/{ASSET}.sha256" if ASSET else None,
+        "page": f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}",
     }
 
 

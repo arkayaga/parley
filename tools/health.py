@@ -39,6 +39,8 @@ APPROVED_URL = "https://raw.githubusercontent.com/arkayaga/parley/engine-approva
 
 def _http(url: str, token: str | None = None, timeout: int = 60):
     headers = {"User-Agent": "parley-health"}
+    if token is None and url.startswith("https://api.github.com/"):
+        token = os.environ.get("GITHUB_TOKEN") or None  # avoids the 60/hour limit on shared runners
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout)

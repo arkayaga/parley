@@ -49,6 +49,7 @@ jobs:
       - name: Check
         env:
           LATEST_PY: /tmp/latest/bin/python
+          GITHUB_TOKEN: ${{ github.token }}
           REPORT_TOKEN: ${{ secrets.PARLEY_REPORT_TOKEN }}
           FULL: ${{ inputs.full && '1' || '' }}
         run: python tools/health.py check health.json

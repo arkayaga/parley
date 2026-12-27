@@ -68,7 +68,8 @@ jobs:
         shell: pwsh
         run: |
           $exe = "$env:LOCALAPPDATA\Programs\Parley\Parley.exe"
-          $latest = (Invoke-RestMethod "https://api.github.com/repos/${{ github.repository }}/releases/latest").tag_name.TrimStart('v')
+          $env:GH_TOKEN = "${{ github.token }}"
+          $latest = (gh release view -R "${{ github.repository }}" --json tagName --jq .tagName).TrimStart('v')
           for ($i = 0; $i -lt 60; $i++) {
             $v = (Get-Item $exe).VersionInfo.ProductVersion
             if ($v -eq $latest -and (Get-Process Parley -ErrorAction SilentlyContinue)) { break }
@@ -112,7 +113,7 @@ jobs:
       - name: Check the new version was installed and reopened
         run: |
           app="$HOME/TestApps/Parley.app"
-          latest=$(curl -s "https://api.github.com/repos/${{ github.repository }}/releases/latest" | python -c "import json,sys; print(json.load(sys.stdin)['tag_name'].lstrip('v'))")
+          latest=$(GH_TOKEN="${{ github.token }}" gh release view -R "${{ github.repository }}" --json tagName --jq .tagName | sed 's/^v//')
           for i in $(seq 1 60); do
             v=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null || true)
             if [ "$v" = "$latest" ] && pgrep -f "TestApps/Parley.app" >/dev/null; then break; fi
