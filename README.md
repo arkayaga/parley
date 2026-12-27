@@ -40,6 +40,11 @@ Parley checks for a new version every time it starts. When there is one, a bar a
 
 Keyboard: `Ctrl+Enter` create audio · `Space` play/pause · `Ctrl+S` save project · `Ctrl+O` open.
 
+## Problems and reports
+
+- **Report a problem** (Settings, or *Report this* on an error) sends the app version, system, speech-engine version and recent error messages to this repository as a GitHub issue. The teacher's script is never included, and paths, user names and e-mail addresses are removed. Reports are public.
+- A **daily health check** (`.github/workflows/health.yml`) tests the voices, the speech service, the newest edge-tts and the latest release's downloads. Anything broken becomes an issue labelled `health-check`, which closes itself once fixed. A weekly **update test** installs the previous release and updates it to the latest one on Windows and macOS.
+
 ## Privacy
 
 To create audio, the text of your script is sent to Microsoft's online speech service (the same service the Edge browser uses for *Read aloud*). Nothing else is sent anywhere. Parley is free and independent; it is not a Microsoft product, and Microsoft may change or limit the service at any time.

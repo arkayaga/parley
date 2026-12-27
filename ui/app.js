@@ -44,6 +44,7 @@ const mock = {
     { name: "Student", voice: "en-US-AndrewNeural", alt: "en-US-EmmaNeural", rate: 0, pitch: 0, aliases: [], group: "Campus" },
     { name: "Waiter", voice: "en-US-BrianNeural", alt: null, rate: 0, pitch: 0, aliases: ["Server"], group: "Food & shopping" }],
   save_profiles: async (p) => ({ ok: true, profiles: p }),
+  report_preview: async (d) => ({ title: "User report", body: "### What happened\n" + (d || "_No description given._") + "\n\n### System\n- **Parley:** preview", direct: false }),
 };
 const api = new Proxy({}, { get: (_, k) => (...a) => (window.pywebview?.api?.[k] ?? mock[k] ?? (async () => ({ ok: false })))(...a) });
 
@@ -66,8 +67,9 @@ const voiceLabel = (v) => {
 function setRangeFill(r) { const p = ((r.value - r.min) / (r.max - r.min)) * 100; r.style.setProperty("--p", p + "%"); }
 
 let toastTimer;
-function toast(message, { error = false, actions = [], sticky = false } = {}) {
+function toast(message, { error = false, actions = [], sticky = false, report = false } = {}) {
   const t = $("#toast");
+  if (report) actions = [...actions, ["Report this", () => openReport(message)]];
   t.className = "toast" + (error ? " error" : "");
   t.innerHTML = `<div>${esc(message)}</div>`;
   if (actions.length) {
@@ -447,7 +449,7 @@ async function create() {
 const pick = (c) => ({ voice: c.voice, rate: c.rate, pitch: c.pitch });
 
 async function handleSpeechError(r, retry) {
-  if (!r.blocked) { status("Could not create audio.", true); return toast(r.error || "Something went wrong.", { error: true }); }
+  if (!r.blocked) { status("Could not create audio.", true); return toast(r.error || "Something went wrong.", { error: true, report: !!r.error && !/^(Type|Add|Choose|There is nothing)/.test(r.error) }); }
   status("The speech service changed. Repairing…", true);
   busyOverlay("Updating the speech engine…");
   const fix = await api.repair_engine();
@@ -459,7 +461,7 @@ async function handleSpeechError(r, retry) {
   }
   status("The speech service is not available right now.", true);
   if (fix.update) showUpdate(fix.update, true);
-  else toast(fix.error || "Repair failed.", { error: true });
+  else toast(fix.error || "Repair failed.", { error: true, report: true });
 }
 
 function lineIdAt(t) {
@@ -720,6 +722,33 @@ $("#importProfilesBtn").onclick = async () => {
   S.profiles = r.profiles; fillProfileNames(); renderProfiles(); renderCast(); toast(`Imported ${r.count} profiles.`);
 };
 
+/* ---------- report a problem ---------- */
+let reportError = null;
+async function openReport(errorText = null) {
+  reportError = errorText;
+  $("#settings").hidden = true; $("#reportSheet").hidden = false;
+  $("#reportText").value = ""; $("#reportText").focus();
+  await refreshReportPreview();
+}
+async function refreshReportPreview() {
+  const r = await api.report_preview($("#reportText").value, reportError);
+  if (!r || !r.body) return;
+  $("#reportPreview").textContent = `${r.title}\n\n${r.body}`;
+  $("#reportHow").textContent = r.direct ? "" : "Opens GitHub in your browser to send it.";
+}
+let reportTimer;
+$("#reportText").oninput = () => { clearTimeout(reportTimer); reportTimer = setTimeout(refreshReportPreview, 400); };
+$$("[data-close-report]").forEach((b) => (b.onclick = () => ($("#reportSheet").hidden = true)));
+$("#reportSheet").onclick = (e) => { if (e.target.id === "reportSheet") $("#reportSheet").hidden = true; };
+$("#reportBtn").onclick = () => openReport();
+$("#sendReportBtn").onclick = async () => {
+  const b = $("#sendReportBtn"); b.disabled = true; b.textContent = "Sending…";
+  const r = await api.send_report($("#reportText").value, reportError);
+  b.disabled = false; b.textContent = "Send report";
+  if (r.ok) { $("#reportSheet").hidden = true; toast(r.browser ? "GitHub opened in your browser. Press Submit there to send the report." : "Thank you! Your report was sent."); }
+  else toast(r.error || "The report could not be sent.", { error: true });
+};
+
 function showUpdate(u, needed = false) {
   S.update = u;
   $("#bannerText").textContent = needed
@@ -732,7 +761,7 @@ $("#bannerClose").onclick = () => ($("#banner").hidden = true);
 $("#bannerAction").onclick = async () => {
   busyOverlay("Downloading the update… Parley will restart."); const r = await api.install_update();
   if (!r.ok || r.browser) busyOverlay(null);
-  if (!r.ok) toast(r.error || "The update could not be installed.", { error: true });
+  if (!r.ok) toast(r.error || "The update could not be installed.", { error: true, report: true });
 };
 
 /* ---------- keyboard ---------- */
@@ -745,6 +774,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Escape") {
     $$(".menu").forEach((x) => (x.hidden = true)); $("#settings").hidden = true; $("#toast").hidden = true;
     if (!$("#profilesSheet").hidden) closeProfiles();
+    $("#reportSheet").hidden = true;
   }
   else if (e.key === " " && !typing && S.audio) { e.preventDefault(); $("#playBtn").click(); }
 });

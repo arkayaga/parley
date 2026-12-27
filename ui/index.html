@@ -151,6 +151,8 @@
     <div class="group">
       <div class="row"><div><div class="label">Updates</div><div class="sub" id="versionInfo"></div></div>
         <button class="btn" id="checkUpdateBtn">Check now</button></div>
+      <div class="row"><div><div class="label">Report a problem</div><div class="sub">Something not working? Tell us in a few words.</div></div>
+        <button class="btn" id="reportBtn">Report…</button></div>
       <div class="row"><div><div class="label">Audio cache</div><div class="sub" id="cacheInfo">Speeds up re-creating unchanged lines.</div></div>
         <button class="btn" id="clearCacheBtn">Clear</button></div>
     </div>
@@ -174,6 +176,22 @@
       <button class="link" id="importProfilesBtn">Import…</button>
       <button class="link" id="exportProfilesBtn">Export…</button>
       <button class="link muted" id="resetProfilesBtn">Restore defaults</button>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-backdrop" id="reportSheet" hidden>
+  <div class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="reportTitle">
+    <div class="sheet-head"><h2 id="reportTitle">Report a problem</h2><button class="icon-btn only-icon" data-close-report><svg><use href="#i-x"/></svg></button></div>
+    <p class="sub sheet-intro">Tell us what went wrong. Parley adds technical details such as its version and recent error messages; your script is never included.
+      <strong>Reports are public on GitHub</strong>, so please don’t type names, e-mail addresses or other personal information.</p>
+    <textarea id="reportText" class="report-text" maxlength="3000" placeholder="What were you doing, and what happened?"></textarea>
+    <details class="report-details"><summary>What will be sent</summary><pre id="reportPreview" class="licenses"></pre></details>
+    <div class="sheet-foot">
+      <span class="sub" id="reportHow"></span>
+      <span class="spacer"></span>
+      <button class="link muted" data-close-report>Cancel</button>
+      <button class="btn primary" id="sendReportBtn">Send report</button>
     </div>
   </div>
 </div>

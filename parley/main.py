@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import os
 import sys
 import threading
@@ -17,7 +18,7 @@ engine_update.activate_saved()
 
 import webview  # noqa: E402
 
-from parley import ocr, profiles, project, tts, updater  # noqa: E402
+from parley import ocr, profiles, project, report, tts, updater  # noqa: E402
 from parley.cache import ClipCache  # noqa: E402
 from parley.paths import resource_dir  # noqa: E402
 from parley.script import decode_text_file, looks_like_dialogue, parse_script  # noqa: E402
@@ -29,6 +30,9 @@ FILE_TYPES_IMAGE = ("Images (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff)",)
 
 
 def _error(exc: Exception) -> dict:
+    # Input mistakes ("type some text first") are not faults; keep them out of reports.
+    level = logging.INFO if isinstance(exc, ValueError) else logging.ERROR
+    report.log.log(level, "%s: %s", type(exc).__name__, report.scrub(str(exc)).replace("\n", " ")[:500])
     return {"ok": False, "error": str(exc)}
 
 
@@ -98,6 +102,7 @@ class Api:
         except tts.Cancelled:
             return {"ok": False, "cancelled": True}
         except tts.ServiceError as exc:
+            report.log.error("ServiceError: %s", report.scrub(str(exc)).replace("\n", " ")[:500])
             return {"ok": False, "error": str(exc), "blocked": exc.blocked}
         except Exception as exc:
             return _error(exc)
@@ -114,6 +119,7 @@ class Api:
             result = self._render([{"speaker": "v", "text": sample}],
                                   [{"name": "v", "voice": voice, "rate": rate, "pitch": pitch}], 0, threading.Event())
         except tts.ServiceError as exc:
+            report.log.error("ServiceError: %s", report.scrub(str(exc)).replace("\n", " ")[:500])
             return {"ok": False, "error": str(exc), "blocked": exc.blocked}
         except Exception as exc:
             return _error(exc)
@@ -316,6 +322,19 @@ class Api:
     def cache_size(self):
         return sum(p.stat().st_size for p in self.cache.folder.glob("*") if p.is_file())
 
+    # ----- problem reports ----------------------------------------------------------
+    def report_preview(self, description="", error=None):
+        title, body = report.compose(description, error)
+        return {"title": title, "body": body, "direct": report.can_send()}
+
+    def send_report(self, description="", error=None):
+        title, body = report.compose(description, error)
+        result = report.send(title, body)
+        if result.get("fallback"):
+            webbrowser.open(result["fallback"])
+            return {"ok": True, "browser": True}
+        return result
+
     def open_url(self, url):
         if url.startswith(("https://github.com/", "https://learn.microsoft.com/")):
             webbrowser.open(url)
@@ -350,6 +369,9 @@ def selftest(out: str, image: str | None = None) -> None:
         except Exception as exc:
             report["ocr_error"] = str(exc)
     report["ui_present"] = (resource_dir() / "ui" / "index.html").exists()
+    from parley import report as reporting
+
+    report["report_key"] = reporting.can_send()
     Path(out).write_text(json.dumps(report, indent=2), "utf-8")
 
 
@@ -358,6 +380,8 @@ def main():
         i = sys.argv.index("--selftest")
         selftest(sys.argv[i + 1], sys.argv[i + 2] if len(sys.argv) > i + 2 else None)
         return
+    report.setup_logging()
+    report.log.info("Parley %s started on %s", VERSION, sys.platform)
     api = Api()
     ui = resource_dir() / "ui" / "index.html"
     window = webview.create_window(

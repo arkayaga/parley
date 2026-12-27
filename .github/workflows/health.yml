@@ -1,0 +1,86 @@
+name: Health check
+
+# Every day: checks what teachers rely on (voices, speech, the newest
+# edge-tts, the latest release's downloads, the problem-report key). Problems
+# become GitHub issues labelled "health-check" instead of failure e-mails, and
+# close themselves once fixed. A newer edge-tts that works gets a bundle PR.
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Run the full weekly check (all voices, download every release file)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install the bundled and the newest speech engine
+        run: |
+          pip install -r requirements.txt
+          python -m venv /tmp/latest
+          /tmp/latest/bin/pip install --quiet --upgrade edge-tts
+
+      - uses: actions/cache/restore@v5
+        with:
+          path: health-state.json
+          key: health-state-${{ github.run_id }}
+          restore-keys: health-state-
+
+      - name: Check
+        env:
+          LATEST_PY: /tmp/latest/bin/python
+          REPORT_TOKEN: ${{ secrets.PARLEY_REPORT_TOKEN }}
+          FULL: ${{ inputs.full && '1' || '' }}
+        run: python tools/health.py check health.json
+
+      - name: Open, update or close issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python tools/health.py report health.json health-state.json
+
+      - uses: actions/cache/save@v5
+        with:
+          path: health-state.json
+          key: health-state-${{ github.run_id }}
+
+      - name: Propose bundling a newer edge-tts that works
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r latest ok < <(python -c "import json; e = json.load(open('health.json')).get('engine') or {}; print(e.get('latest', ''), e.get('latest_ok'))")
+          [ "$ok" = "True" ] || { echo "Nothing to propose"; exit 0; }
+          branch="edge-tts-$latest"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then echo "PR branch exists"; exit 0; fi
+          sed -i "s/^edge-tts==.*/edge-tts==$latest/" requirements.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git commit -am "Bundle edge-tts $latest"
+          git push origin "$branch"
+          gh pr create --title "Bundle edge-tts $latest" \
+            --body "edge-tts $latest passed the speech check. Merge it, then run ./release.sh with a new version to ship it."
+
+      - name: Keep scheduled checks alive
+        # GitHub pauses scheduled workflows in public repos after 60 days without activity.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for wf in health.yml update-test.yml; do
+            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$wf/enable" && echo "kept $wf enabled"
+          done

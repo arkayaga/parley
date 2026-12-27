@@ -6,3 +6,4 @@ dist/
 *.spec.bak
 .DS_Store
 .pytest_cache/
+parley/_report_key.py

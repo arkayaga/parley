@@ -1,0 +1,22 @@
+name: Notify about reports
+
+# Reports from the app are opened with the owner's own key, and GitHub does not
+# notify people about their own activity. A comment from github-actions that
+# mentions the owner makes sure every report reaches their notifications.
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  notify:
+    if: contains(github.event.issue.labels.*.name, 'user-report')
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue comment "${{ github.event.issue.number }}" -R "${{ github.repository }}" \
+            --body "@${{ github.repository_owner }} a teacher sent this report from the app."

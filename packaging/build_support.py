@@ -76,7 +76,20 @@ def version_info() -> None:
 """, "utf-8")
 
 
+def report_key() -> None:
+    """Embed the problem-report key from the PARLEY_REPORT_TOKEN secret (absent in forks and PRs)."""
+    import base64
+    import os
+
+    token = os.environ.get("PARLEY_REPORT_TOKEN", "").strip()
+    encoded = base64.b64encode(token.encode()).decode()[::-1] if token else ""
+    (ROOT / "parley" / "_report_key.py").write_text(
+        f"# Written by packaging/build_support.py; never commit.\nKEY = {encoded!r}\n", "utf-8")
+    print("Report key:", "embedded" if token else "not set (reports open a GitHub form instead)")
+
+
 if __name__ == "__main__":
     notices()
     version_info()
+    report_key()
     print(f"Prepared build files for Parley {VERSION}")

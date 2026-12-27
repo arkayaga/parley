@@ -3,26 +3,47 @@ name: Update test
 # Installs an older published release the way a teacher would, then runs that
 # release's own update code (what its "Update" button calls) against the
 # newest release, and checks that the newer version ends up installed and
-# running. Start it by hand after publishing a release.
+# running. Runs every Sunday against the previous release; a failure opens a
+# "health-check" issue. Start it by hand after publishing a release.
 on:
+  schedule:
+    - cron: "41 6 * * 0"
   workflow_dispatch:
     inputs:
       from:
-        description: "Installed version to update from (e.g. 1.0.0)"
-        required: true
-        default: "1.0.0"
+        description: "Installed version to update from (empty = the release before the latest)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
+  pick:
+    runs-on: ubuntu-latest
+    outputs:
+      from: ${{ steps.v.outputs.from }}
+    steps:
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          from="${{ inputs.from }}"
+          if [ -z "$from" ]; then
+            from=$(gh release list -R "${{ github.repository }}" --limit 2 --json tagName --jq '.[1].tagName // ""' | sed 's/^v//')
+          fi
+          echo "Testing the update from: ${from:-nothing (only one release)}"
+          echo "from=$from" >> "$GITHUB_OUTPUT"
+
   windows:
+    needs: pick
+    if: needs.pick.outputs.from != ''
     runs-on: windows-latest
     steps:
       - name: Install the old release
         shell: pwsh
         run: |
-          $from = "${{ inputs.from }}"
+          $from = "${{ needs.pick.outputs.from }}"
           Invoke-WebRequest "https://github.com/${{ github.repository }}/releases/download/v$from/ParleySetup.exe" -OutFile old-setup.exe
           Start-Process .\old-setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
           $exe = "$env:LOCALAPPDATA\Programs\Parley\Parley.exe"
@@ -33,7 +54,7 @@ jobs:
 
       - uses: actions/checkout@v5
         with:
-          ref: v${{ inputs.from }}
+          ref: v${{ needs.pick.outputs.from }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -66,18 +87,20 @@ jobs:
           if ($r.speech_error) { Write-Warning "Speech failed in CI: $($r.speech_error)" }
 
   macos:
+    needs: pick
+    if: needs.pick.outputs.from != ''
     runs-on: macos-15-intel
     steps:
       - name: Install the old release
         run: |
           mkdir -p "$HOME/TestApps"
-          curl -sfL -o old.zip "https://github.com/${{ github.repository }}/releases/download/v${{ inputs.from }}/Parley-macOS-Intel.zip"
+          curl -sfL -o old.zip "https://github.com/${{ github.repository }}/releases/download/v${{ needs.pick.outputs.from }}/Parley-macOS-Intel.zip"
           ditto -x -k old.zip "$HOME/TestApps"
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$HOME/TestApps/Parley.app/Contents/Info.plist"
 
       - uses: actions/checkout@v5
         with:
-          ref: v${{ inputs.from }}
+          ref: v${{ needs.pick.outputs.from }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -104,3 +127,26 @@ jobs:
           "$app/Contents/MacOS/Parley" --selftest "$PWD/after.json"
           cat after.json
           python -c "import json; r = json.load(open('after.json')); assert r['version'] == '$latest', r"
+
+  report:
+    needs: [pick, windows, macos]
+    if: always() && needs.pick.outputs.from != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Open or close the update-test issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "${{ needs.windows.result }}" = success ] && [ "${{ needs.macos.result }}" = success ]; then
+            python3 tools/health.py resolve update-test
+          else
+            printf '%s\n' "Updating from ${{ needs.pick.outputs.from }} to the latest release failed." "" \
+              "- Windows: ${{ needs.windows.result }}" "- Intel Mac: ${{ needs.macos.result }}" "" \
+              "Teachers may not be able to update from inside the app. Open the run for details." > body.md
+            python3 tools/health.py issue update-test "In-app update from ${{ needs.pick.outputs.from }} fails" body.md
+          fi

@@ -45,6 +45,8 @@ jobs:
         continue-on-error: true
 
       - name: Build app
+        env:
+          PARLEY_REPORT_TOKEN: ${{ secrets.PARLEY_REPORT_TOKEN }}
         run: |
           python packaging/build_support.py
           pyinstaller --noconfirm --clean --distpath dist --workpath build/pyi packaging/parley.spec
@@ -106,6 +108,8 @@ jobs:
         run: python -m pytest -q
 
       - name: Build app
+        env:
+          PARLEY_REPORT_TOKEN: ${{ secrets.PARLEY_REPORT_TOKEN }}
         run: |
           python packaging/build_support.py
           pyinstaller --noconfirm --clean --distpath dist --workpath build/pyi packaging/parley.spec
