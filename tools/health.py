@@ -194,9 +194,12 @@ def _gh(*args: str) -> str:
 
 
 def _open_issue(key: str) -> dict | None:
-    found = json.loads(_gh("issue", "list", "--label", LABEL, "--state", "open", "--json", "number,title,body",
-                           "--limit", "100"))
-    return next((i for i in found if i["title"].startswith(f"[{key}]")), None)
+    # The REST list is read straight from the database; `gh issue list` can lag behind a just-created issue.
+    out = subprocess.run(["gh", "api", f"repos/{REPO}/issues?labels={LABEL}&state=open&per_page=100"],
+                         check=True, capture_output=True, text=True).stdout
+    found = [i for i in json.loads(out) if "pull_request" not in i]
+    return next(({"number": i["number"], "title": i["title"], "body": i["body"] or ""}
+                 for i in found if i["title"].startswith(f"[{key}]")), None)
 
 
 def issue(key: str, title: str, body: str) -> None:
