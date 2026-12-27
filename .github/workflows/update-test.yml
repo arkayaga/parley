@@ -1,0 +1,106 @@
+name: Update test
+
+# Installs an older published release the way a teacher would, then runs that
+# release's own update code (what its "Update" button calls) against the
+# newest release, and checks that the newer version ends up installed and
+# running. Start it by hand after publishing a release.
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "Installed version to update from (e.g. 1.0.0)"
+        required: true
+        default: "1.0.0"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Install the old release
+        shell: pwsh
+        run: |
+          $from = "${{ inputs.from }}"
+          Invoke-WebRequest "https://github.com/${{ github.repository }}/releases/download/v$from/ParleySetup.exe" -OutFile old-setup.exe
+          Start-Process .\old-setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\Parley\Parley.exe"
+          Get-Process Parley -ErrorAction SilentlyContinue | Stop-Process -Force
+          $v = (Get-Item $exe).VersionInfo.ProductVersion
+          "Installed: $v"
+          if ($v -ne $from) { throw "Expected $from to be installed, found $v" }
+
+      - uses: actions/checkout@v5
+        with:
+          ref: v${{ inputs.from }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Run the old version's update code
+        shell: pwsh
+        run: |
+          python -c "import sys; sys.frozen = True; from parley import updater; info = updater.check(); print('Update offered:', info and info['version']); assert info, 'no update offered'; updater.download_and_install(info)"
+
+      - name: Check the new version was installed and reopened
+        shell: pwsh
+        run: |
+          $exe = "$env:LOCALAPPDATA\Programs\Parley\Parley.exe"
+          $latest = (Invoke-RestMethod "https://api.github.com/repos/${{ github.repository }}/releases/latest").tag_name.TrimStart('v')
+          for ($i = 0; $i -lt 60; $i++) {
+            $v = (Get-Item $exe).VersionInfo.ProductVersion
+            if ($v -eq $latest -and (Get-Process Parley -ErrorAction SilentlyContinue)) { break }
+            Start-Sleep 5
+          }
+          "Installed now: $v (latest release: $latest)"
+          if ($v -ne $latest) { throw "Update did not install" }
+          if (-not (Get-Process Parley -ErrorAction SilentlyContinue)) { throw "Parley was not reopened after the update" }
+          "Parley reopened after the update."
+          Get-Process Parley | Stop-Process -Force
+          Start-Sleep 2
+          Start-Process $exe -ArgumentList '--selftest', "$PWD\after.json" -Wait
+          Get-Content after.json
+          $r = Get-Content after.json | ConvertFrom-Json
+          if ($r.version -ne $latest) { throw "Self-test reports $($r.version)" }
+          if ($r.speech_error) { Write-Warning "Speech failed in CI: $($r.speech_error)" }
+
+  macos:
+    runs-on: macos-15-intel
+    steps:
+      - name: Install the old release
+        run: |
+          mkdir -p "$HOME/TestApps"
+          curl -sfL -o old.zip "https://github.com/${{ github.repository }}/releases/download/v${{ inputs.from }}/Parley-macOS-Intel.zip"
+          ditto -x -k old.zip "$HOME/TestApps"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$HOME/TestApps/Parley.app/Contents/Info.plist"
+
+      - uses: actions/checkout@v5
+        with:
+          ref: v${{ inputs.from }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Run the old version's update code
+        run: |
+          python -c "import sys, os; sys.frozen = True; sys.executable = os.path.expanduser('~/TestApps/Parley.app/Contents/MacOS/Parley'); from parley import updater; info = updater.check(); print('Update offered:', info and info['version']); assert info, 'no update offered'; updater.download_and_install(info)"
+
+      - name: Check the new version was installed and reopened
+        run: |
+          app="$HOME/TestApps/Parley.app"
+          latest=$(curl -s "https://api.github.com/repos/${{ github.repository }}/releases/latest" | python -c "import json,sys; print(json.load(sys.stdin)['tag_name'].lstrip('v'))")
+          for i in $(seq 1 60); do
+            v=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null || true)
+            if [ "$v" = "$latest" ] && pgrep -f "TestApps/Parley.app" >/dev/null; then break; fi
+            sleep 5
+          done
+          echo "Installed now: $v (latest release: $latest)"
+          [ "$v" = "$latest" ] || { echo "::error::Update did not install"; exit 1; }
+          pgrep -f "TestApps/Parley.app" >/dev/null || { echo "::error::Parley was not reopened"; exit 1; }
+          echo "Parley reopened after the update."
+          pkill -f "TestApps/Parley.app" || true
+          ls -d "$app.old" 2>/dev/null && { echo "::error::old copy left behind"; exit 1; } || true
+          "$app/Contents/MacOS/Parley" --selftest "$PWD/after.json"
+          cat after.json
+          python -c "import json; r = json.load(open('after.json')); assert r['version'] == '$latest', r"
