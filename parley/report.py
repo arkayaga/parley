@@ -2,10 +2,10 @@
 
 Errors are kept in a small log file in the user's data folder. "Report a
 problem" sends the app version, system, speech-engine version and recent
-error messages as a GitHub issue; it never includes the teacher's script.
-Reports are public, so paths and user names are removed first. Without a
-report key (builds from source, pull requests) the app opens a pre-filled
-GitHub form in the browser instead.
+error messages as an issue in a private repository that only the developer
+can read; it never includes the teacher's script, and paths, user names and
+e-mail addresses are removed. A report that cannot be sent right now is kept
+and sent the next time Parley starts.
 """
 from __future__ import annotations
 
@@ -18,12 +18,10 @@ import platform
 import re
 import sys
 import time
-import urllib.error
-import urllib.parse
 import urllib.request
 
 from .paths import data_dir
-from .version import GITHUB_REPO, VERSION
+from .version import REPORTS_REPO, VERSION
 
 MAX_PER_DAY = 3
 LOG_NAME = "parley.log"
@@ -106,42 +104,65 @@ def can_send() -> bool:
     return bool(_token())
 
 
-def _rate_ok() -> bool:
-    path = data_dir() / "reports.json"
-    now = time.time()
+def _json_file(name: str, default):
     try:
-        sent = [t for t in json.loads(path.read_text("utf-8")) if now - t < 86400]
+        return json.loads((data_dir() / name).read_text("utf-8"))
     except (OSError, ValueError):
-        sent = []
-    if len(sent) >= MAX_PER_DAY:
-        return False
-    path.write_text(json.dumps(sent + [now]), "utf-8")
-    return True
+        return default
 
 
-def browser_url(title: str, body: str) -> str:
-    query = urllib.parse.urlencode({"title": title, "body": body[:6000], "labels": "user-report"})
-    return f"https://github.com/{GITHUB_REPO}/issues/new?{query}"
+def _sent_today() -> list[float]:
+    now = time.time()
+    return [t for t in _json_file("reports.json", []) if now - t < 86400]
+
+
+def _post(title: str, body: str) -> str:
+    """Create the issue; returns its URL or raises."""
+    from .engine_update import _ssl_context
+
+    data = json.dumps({"title": title[:200], "body": body, "labels": ["user-report"]}).encode()
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{REPORTS_REPO}/issues", data=data, method="POST",
+        headers={"Authorization": f"Bearer {_token()}", "Accept": "application/vnd.github+json",
+                 "User-Agent": "Parley", "Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=20, context=_ssl_context()) as response:
+        url = json.load(response).get("html_url", "")
+    (data_dir() / "reports.json").write_text(json.dumps(_sent_today() + [time.time()]), "utf-8")
+    return url
+
+
+def _queue(title: str, body: str) -> None:
+    queue = _json_file("report-queue.json", [])[-9:]  # keep at most 10
+    queue.append({"title": title, "body": body})
+    (data_dir() / "report-queue.json").write_text(json.dumps(queue), "utf-8")
 
 
 def send(title: str, body: str) -> dict:
-    """Create the issue. Returns {"ok", "url"} or {"ok": False, "fallback": browser url, "error"}."""
-    token = _token()
-    if not token:
-        return {"ok": False, "fallback": browser_url(title, body), "error": "no key"}
-    if not _rate_ok():
+    """Returns {"ok": True, "url"} | {"ok": False, "queued": True} | {"ok": False, "error"}."""
+    if not _token():
+        return {"ok": False, "error": "Reporting is not available in this copy of Parley."}
+    if len(_sent_today()) >= MAX_PER_DAY:
         return {"ok": False, "error": f"You can send up to {MAX_PER_DAY} reports a day. Please try again tomorrow."}
-    data = json.dumps({"title": title[:200], "body": body, "labels": ["user-report"]}).encode()
-    request = urllib.request.Request(
-        f"https://api.github.com/repos/{GITHUB_REPO}/issues", data=data, method="POST",
-        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
-                 "User-Agent": "Parley", "Content-Type": "application/json"})
-    from .engine_update import _ssl_context
-
     try:
-        with urllib.request.urlopen(request, timeout=20, context=_ssl_context()) as response:
-            created = json.load(response)
-        return {"ok": True, "url": created.get("html_url", "")}
-    except Exception as exc:  # noqa: BLE001
-        log.warning("report could not be sent: %s", exc)
-        return {"ok": False, "fallback": browser_url(title, body), "error": str(exc)}
+        return {"ok": True, "url": _post(title, body)}
+    except Exception as exc:  # noqa: BLE001 - keep the report and try again later
+        log.warning("report could not be sent, kept for later: %s", scrub(str(exc)))
+        _queue(title, body)
+        return {"ok": False, "queued": True}
+
+
+def send_queued() -> int:
+    """Send reports kept from earlier; called at start-up. Returns how many were sent."""
+    queue = _json_file("report-queue.json", [])
+    if not queue or not _token():
+        return 0
+    sent = 0
+    while queue and len(_sent_today()) < MAX_PER_DAY:
+        try:
+            _post(queue[0]["title"], queue[0]["body"])
+        except Exception:  # noqa: BLE001 - still offline; try at the next start
+            break
+        queue.pop(0)
+        sent += 1
+    (data_dir() / "report-queue.json").write_text(json.dumps(queue), "utf-8")
+    return sent

@@ -3,7 +3,8 @@ name: Health check
 # Every day: checks what teachers rely on (voices, speech, the newest
 # edge-tts, the latest release's downloads, the problem-report key). Problems
 # become GitHub issues labelled "health-check" instead of failure e-mails, and
-# close themselves once fixed. A newer edge-tts that works gets a bundle PR.
+# close themselves once fixed. A newer edge-tts that works is approved for
+# installed apps' self-repair after 2 days on PyPI, and gets a bundle PR.
 on:
   schedule:
     - cron: "23 5 * * *"
@@ -11,6 +12,10 @@ on:
     inputs:
       full:
         description: "Run the full weekly check (all voices, download every release file)"
+        type: boolean
+        default: false
+      approve_now:
+        description: "Urgent: approve the newest edge-tts for installed apps now if it passes the speech test (skips the 2-day wait)"
         type: boolean
         default: false
 
@@ -58,6 +63,22 @@ jobs:
         with:
           path: health-state.json
           key: health-state-${{ github.run_id }}
+
+      - uses: actions/checkout@v5
+        with:
+          ref: engine-approvals
+          path: approvals
+
+      - name: Approve a tested edge-tts for installed apps
+        run: |
+          python tools/health.py approve health.json approvals/engine-approved.json ${{ inputs.approve_now && '--now' || '' }}
+          cd approvals
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -qam "Approve $(python -c "import json; print(json.load(open('engine-approved.json'))['approved'][-1]['version'])")"
+            git push -q
+          fi
 
       - name: Propose bundling a newer edge-tts that works
         env:

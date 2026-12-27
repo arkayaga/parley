@@ -734,7 +734,8 @@ async function refreshReportPreview() {
   const r = await api.report_preview($("#reportText").value, reportError);
   if (!r || !r.body) return;
   $("#reportPreview").textContent = `${r.title}\n\n${r.body}`;
-  $("#reportHow").textContent = r.direct ? "" : "Opens GitHub in your browser to send it.";
+  $("#reportHow").textContent = r.direct ? "" : "Reporting is not available in this copy of Parley.";
+  $("#sendReportBtn").disabled = !r.direct;
 }
 let reportTimer;
 $("#reportText").oninput = () => { clearTimeout(reportTimer); reportTimer = setTimeout(refreshReportPreview, 400); };
@@ -745,7 +746,8 @@ $("#sendReportBtn").onclick = async () => {
   const b = $("#sendReportBtn"); b.disabled = true; b.textContent = "Sending…";
   const r = await api.send_report($("#reportText").value, reportError);
   b.disabled = false; b.textContent = "Send report";
-  if (r.ok) { $("#reportSheet").hidden = true; toast(r.browser ? "GitHub opened in your browser. Press Submit there to send the report." : "Thank you! Your report was sent."); }
+  if (r.ok) { $("#reportSheet").hidden = true; toast("Thank you! Your report was sent."); }
+  else if (r.queued) { $("#reportSheet").hidden = true; toast("No connection right now. Your report is saved and will be sent automatically the next time Parley starts."); }
   else toast(r.error || "The report could not be sent.", { error: true });
 };
 

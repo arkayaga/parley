@@ -4,6 +4,7 @@
     python tools/health.py report out.json state.json   # open / update / close GitHub issues
     python tools/health.py issue KEY TITLE BODYFILE     # open or update one issue
     python tools/health.py resolve KEY                  # close it if open
+    python tools/health.py approve out.json LIST [--now] # add a tested edge-tts to the approved list
 
 Problems become GitHub issues labelled "health-check", one per problem, so the
 owner is notified once instead of by daily failure e-mails. A problem must be
@@ -28,9 +29,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "arkayaga/parley")
+REPORTS_REPO = "arkayaga/parley-reports"  # private; the report key may only reach this one
 LABEL = "health-check"
 ASSETS = ["ParleySetup.exe", "Parley.dmg", "Parley-Intel.dmg", "Parley-macOS.zip", "Parley-macOS-Intel.zip"]
 TOKEN_WARN_DAYS = 30
+APPROVE_AFTER_DAYS = 2  # a release must have been on PyPI this long before installed apps may use it
+APPROVED_URL = "https://raw.githubusercontent.com/arkayaga/parley/engine-approvals/engine-approved.json"
 
 
 def _http(url: str, token: str | None = None, timeout: int = 60):
@@ -152,17 +156,18 @@ def check_release(problems: dict, full: bool) -> None:
 
 def check_report_token(problems: dict) -> None:
     token = os.environ.get("REPORT_TOKEN", "")
-    fix = ("Create a new fine-grained token (this repository only, Issues: read and write), "
-           "run `gh secret set PARLEY_REPORT_TOKEN -R arkayaga/parley`, then publish a new release.")
+    fix = (f"Create a new fine-grained token ({REPORTS_REPO} only, Issues: read and write), "
+           "save it as the PARLEY_REPORT_TOKEN secret of arkayaga/parley, then publish a new release.")
     if not token:
         problems["report-token"] = ("The problem-report key is not set",
-                                    "The app's *Report a problem* falls back to a GitHub form that needs an account.\n\n" + fix)
+                                    "Teachers cannot send problem reports from the app.\n\n" + fix)
         return
     try:
-        response = _http(f"https://api.github.com/repos/{REPO}", token=token, timeout=30)
+        # The reports repository is private, so reading it proves the key still has access.
+        response = _http(f"https://api.github.com/repos/{REPORTS_REPO}", token=token, timeout=30)
     except urllib.error.HTTPError as exc:
         problems["report-token"] = ("The problem-report key no longer works",
-                                    f"Reports from the app fall back to a GitHub form (HTTP {exc.code}).\n\n" + fix)
+                                    f"Reports from the app are kept on the teachers' computers until it works (HTTP {exc.code}).\n\n" + fix)
         return
     except Exception:  # noqa: BLE001
         return
@@ -172,7 +177,18 @@ def check_report_token(problems: dict) -> None:
         left = (when - dt.date.today()).days
         if left <= TOKEN_WARN_DAYS:
             problems["report-token"] = (f"The problem-report key expires in {left} days ({when})",
-                                        "After that, reports from the app fall back to a GitHub form.\n\n" + fix)
+                                        "After that, teachers cannot send problem reports from the app.\n\n" + fix)
+
+
+def check_approved_list(problems: dict) -> None:
+    try:
+        entries = json.load(_http(APPROVED_URL, timeout=30)).get("approved", [])
+        assert entries
+    except Exception as exc:  # noqa: BLE001
+        problems["engine-approvals"] = (
+            "The list of approved speech-engine versions cannot be read",
+            "Installed apps cannot repair their speech engine until it is readable again "
+            f"(branch `engine-approvals`, file `engine-approved.json`).\n\n`{exc}`")
 
 
 def check(out_path: str) -> None:
@@ -183,6 +199,7 @@ def check(out_path: str) -> None:
     check_latest_engine(problems, out)
     check_release(problems, full)
     check_report_token(problems)
+    check_approved_list(problems)
     out["problems"] = {k: {"title": t, "body": b} for k, (t, b) in problems.items()}
     Path(out_path).write_text(json.dumps(out, indent=2), "utf-8")
     print(json.dumps(out, indent=2))
@@ -234,10 +251,40 @@ def report(out_path: str, state_path: str) -> None:
         else:
             print(f"{key}: first sighting, waiting for the next run")
     for key in ("voice-list", "voices-silent", "voices-unlisted", "speech", "engine-latest",
-                "release", "release-files", "report-token"):
+                "release", "release-files", "report-token", "engine-approvals"):
         if key not in current:
             resolve(key)
     state.write_text(json.dumps(sorted(current)), "utf-8")
+
+
+def approve(out_path: str, list_path: str, now: bool = False) -> bool:
+    """Approve the newest edge-tts for installed apps once it is old enough and passed the speech test."""
+    engine = json.loads(Path(out_path).read_text("utf-8")).get("engine") or {}
+    version = engine.get("latest")
+    if not version:
+        return False
+    tested = engine.get("latest_ok") is True or (version == engine.get("bundled") and
+                                                 "speech" not in json.loads(Path(out_path).read_text("utf-8"))["problems"])
+    path = Path(list_path)
+    data = json.loads(path.read_text("utf-8")) if path.exists() else {"approved": []}
+    if any(e["version"] == version for e in data["approved"]):
+        print(f"edge-tts {version} is already approved")
+        return False
+    meta = json.load(_http(f"https://pypi.org/pypi/edge-tts/{version}/json"))
+    wheel = next((u for u in meta["urls"] if u["packagetype"] == "bdist_wheel"), None)
+    if wheel is None or wheel.get("yanked"):
+        print(f"edge-tts {version}: no wheel, or withdrawn from PyPI")
+        return False
+    uploaded = dt.datetime.fromisoformat(wheel["upload_time_iso_8601"].replace("Z", "+00:00"))
+    age = (dt.datetime.now(dt.timezone.utc) - uploaded).days
+    if not tested or (age < APPROVE_AFTER_DAYS and not now):
+        print(f"edge-tts {version}: not approved yet (tested={tested}, {age} days on PyPI)")
+        return False
+    data["approved"].append({"version": version, "url": wheel["url"], "sha256": wheel["digests"]["sha256"],
+                             "approved": str(dt.date.today()), "days_on_pypi": age})
+    path.write_text(json.dumps(data, indent=2) + "\n", "utf-8")
+    print(f"approved edge-tts {version}")
+    return True
 
 
 if __name__ == "__main__":
@@ -250,5 +297,7 @@ if __name__ == "__main__":
         issue(rest[0], rest[1], Path(rest[2]).read_text("utf-8"))
     elif cmd == "resolve":
         resolve(rest[0])
+    elif cmd == "approve":
+        approve(rest[0], rest[1], now="--now" in rest)
     else:
         sys.exit(__doc__)

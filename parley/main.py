@@ -329,11 +329,7 @@ class Api:
 
     def send_report(self, description="", error=None):
         title, body = report.compose(description, error)
-        result = report.send(title, body)
-        if result.get("fallback"):
-            webbrowser.open(result["fallback"])
-            return {"ok": True, "browser": True}
-        return result
+        return report.send(title, body)
 
     def open_url(self, url):
         if url.startswith(("https://github.com/", "https://learn.microsoft.com/")):
@@ -387,6 +383,7 @@ def main():
         return
     report.setup_logging()
     report.log.info("Parley %s started on %s", VERSION, sys.platform)
+    threading.Thread(target=report.send_queued, daemon=True).start()  # reports kept while offline
     api = Api()
     ui = resource_dir() / "ui" / "index.html"
     window = webview.create_window(

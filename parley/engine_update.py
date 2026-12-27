@@ -4,6 +4,12 @@ The speech service occasionally changes its handshake, which breaks older
 releases of the ``edge-tts`` package. That package is pure Python, so a newer
 release can be downloaded from PyPI and loaded at runtime without rebuilding
 the application. A downloaded release is only kept if a live test passes.
+
+Only releases on Parley's approved list are used. The daily health check
+adds a release to that list once it has been on PyPI for a couple of days,
+has not been withdrawn and has passed a live speech test, and it pins the
+file's SHA-256 at that moment. That keeps a malicious upload to PyPI, which is
+usually caught and pulled within hours, from reaching teachers' computers.
 """
 from __future__ import annotations
 
@@ -22,7 +28,8 @@ from pathlib import Path
 
 from .paths import data_dir
 
-PYPI_URL = "https://pypi.org/pypi/edge-tts/json"
+APPROVED_URL = "https://raw.githubusercontent.com/arkayaga/parley/engine-approvals/engine-approved.json"
+DOWNLOAD_HOST = "https://files.pythonhosted.org/"
 PACKAGE = "edge_tts"
 _finder: "_EngineFinder | None" = None
 
@@ -116,14 +123,16 @@ def _version_key(version: str):
     return tuple(int(p) if p.isdigit() else 0 for p in version.split("."))
 
 
-def latest_release() -> tuple[str, str, str]:
-    """Return (version, wheel_url, sha256) of the newest edge-tts on PyPI."""
-    meta = json.loads(_get(PYPI_URL))
-    version = meta["info"]["version"]
-    for item in meta.get("urls", []):
-        if item.get("packagetype") == "bdist_wheel" and item["filename"].endswith(".whl"):
-            return version, item["url"], item["digests"]["sha256"]
-    raise RuntimeError("No installable package was found for the newest speech engine.")
+def approved_release() -> tuple[str, str, str]:
+    """Return (version, wheel_url, sha256) of the newest approved edge-tts."""
+    data = json.loads(_get(APPROVED_URL, timeout=20))
+    entries = [e for e in data.get("approved", [])
+               if isinstance(e, dict) and str(e.get("url", "")).startswith(DOWNLOAD_HOST)
+               and len(str(e.get("sha256", ""))) == 64]
+    if not entries:
+        raise RuntimeError("The approved list is empty.")
+    best = max(entries, key=lambda e: _version_key(str(e["version"])))
+    return str(best["version"]), best["url"], str(best["sha256"]).lower()
 
 
 def _install(version: str, url: str, sha256: str) -> Path:
@@ -149,7 +158,7 @@ def _install(version: str, url: str, sha256: str) -> Path:
 
 
 def repair(test) -> dict:
-    """Try the newest engine from PyPI. ``test()`` must raise if speech fails.
+    """Try the newest approved engine. ``test()`` must raise if speech fails.
 
     Returns {"changed": bool, "version": str}. Raises with a readable message
     if no working engine could be found.
@@ -157,13 +166,14 @@ def repair(test) -> dict:
     before = current_version()
     previous = _finder.folder if _finder else None
     try:
-        version, url, sha = latest_release()
+        version, url, sha = approved_release()
     except Exception as exc:
-        raise RuntimeError("Could not reach the update server. Check your internet connection.") from exc
+        raise RuntimeError("Could not check for a safe speech engine update. Check your internet connection "
+                           "and try again.") from exc
     if _version_key(version) <= _version_key(before):
         raise RuntimeError(
-            "You already have the newest speech engine. The service may be busy; "
-            "try again later, or check for an app update."
+            "You already have the newest approved speech engine. If the service changed, a fix is usually "
+            "approved within two days; please try again later, or check for an app update."
         )
     folder = _install(version, url, sha)
     try:

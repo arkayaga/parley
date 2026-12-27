@@ -42,7 +42,7 @@ Keyboard: `Ctrl+Enter` create audio · `Space` play/pause · `Ctrl+S` save proje
 
 ## Problems and reports
 
-- **Report a problem** (Settings, or *Report this* on an error) sends the app version, system, speech-engine version and recent error messages to this repository as a GitHub issue. The teacher's script is never included, and paths, user names and e-mail addresses are removed. Reports are public.
+- **Report a problem** (Settings, or *Report this* on an error) sends the app version, system, speech-engine version, recent error messages and the teacher's description as an issue in a **private** repository that only the developer can read. No GitHub account is needed. The teacher's script is never included, and paths, user names and e-mail addresses are removed. A report that cannot be sent right away is kept and sent the next time Parley starts.
 - A **daily health check** (`.github/workflows/health.yml`) tests the voices, the speech service, the newest edge-tts and the latest release's downloads. Anything broken becomes an issue labelled `health-check`, which closes itself once fixed. A weekly **update test** installs the previous release and updates it to the latest one on Windows and macOS.
 
 ## Privacy
